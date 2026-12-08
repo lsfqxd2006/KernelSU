@@ -16,6 +16,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,10 +27,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import me.weishu.kernelsu.Natives
 import me.weishu.kernelsu.R
 import me.weishu.kernelsu.data.model.RepoRelease
 import me.weishu.kernelsu.data.registry.DownloadVerificationException
@@ -46,6 +51,7 @@ import me.weishu.kernelsu.ui.screen.flash.FlashIt
 import me.weishu.kernelsu.ui.screen.scriptrun.ScriptRunArg
 import me.weishu.kernelsu.ui.util.DownloadManager
 import me.weishu.kernelsu.ui.util.download
+import me.weishu.kernelsu.ui.util.readBody
 import me.weishu.kernelsu.ui.viewmodel.ModuleRepoDetailViewModel
 import me.weishu.kernelsu.ui.viewmodel.ModuleRepoViewModel
 import me.weishu.kernelsu.ui.viewmodel.ModuleViewModel
@@ -54,19 +60,18 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 @Composable
-fun ModuleRepoScreen() {
+fun ModuleRepoScreen(installedVm: ModuleViewModel) {
     val navigator = LocalNavigator.current
     val viewModel = viewModel<ModuleRepoViewModel>()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val installedVm = viewModel<ModuleViewModel>()
     val installedUiState by installedVm.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         if (uiState.modules.isEmpty()) {
             viewModel.refresh()
         }
-        if (installedUiState.moduleList.isEmpty()) {
-            installedVm.fetchModuleList()
+        if (!installedUiState.hasLoaded && !installedUiState.isRefreshing) {
+            installedVm.fetchModuleList(updateCheck = ModuleViewModel.UpdateCheck.Skip)
         }
     }
 
@@ -105,17 +110,16 @@ fun ModuleRepoScreen() {
 }
 
 @Composable
-fun ModuleRepoDetailScreen(module: RepoModuleArg) {
+fun ModuleRepoDetailScreen(module: RepoModuleArg, installedVm: ModuleViewModel) {
     val navigator = LocalNavigator.current
     val uriHandler = LocalUriHandler.current
     val detailVm = viewModel<ModuleRepoDetailViewModel>(key = "module-repo-detail-${module.moduleId}")
     val detailState by detailVm.state.collectAsStateWithLifecycle()
-    val installedVm = viewModel<ModuleViewModel>()
     val installedUiState by installedVm.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(module.moduleId) {
-        if (installedUiState.modules.isEmpty()) {
-            installedVm.fetchModuleList()
+        if (!installedUiState.hasLoaded && !installedUiState.isRefreshing) {
+            installedVm.fetchModuleList(updateCheck = ModuleViewModel.UpdateCheck.Skip)
         }
         detailVm.load(module.moduleId)
     }
@@ -139,6 +143,7 @@ fun ModuleRepoDetailScreen(module: RepoModuleArg) {
         notInIndex = detailState.notInIndex,
         loadFailed = detailState.loadFailed,
         installedVersionCode = installedVersionCode,
+        moduleInstallAllowed = !Natives.isSafeMode && !installedUiState.magiskInstalled,
     )
     // Only web links leave the app; registry documents are validated, this is defence in depth.
     val openUrl: (String) -> Unit = { url -> if (RegistryUrls.isWebUrl(url)) uriHandler.openUri(url) }
@@ -245,32 +250,79 @@ private val iconClient by lazy {
     ksuApp.okhttpClient.newBuilder().followRedirects(false).followSslRedirects(false).build()
 }
 
-private fun loadRegistryIcon(url: String): ImageBitmap? {
+private suspend fun loadRegistryIcon(url: String): ImageBitmap? {
     if (!RegistryUrls.isAllowedRestrictedResource(url, RegistryUrls.DEFAULT_BASE_URL)) return null
     return runCatching {
-        iconClient.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val source = resp.body.source()
-            if (source.request(MAX_ICON_BYTES + 1)) return null
-            val bytes = source.readByteArray()
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            var sample = 1
-            // Bound the larger side so very wide or tall images are downsampled too.
-            while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= ICON_DECODE_PX) sample *= 2
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
-                ?.asImageBitmap()
+        val bytes = iconClient.newCall(Request.Builder().url(url).build()).readBody { body ->
+            val source = body.source()
+            if (source.request(MAX_ICON_BYTES + 1)) null else source.readByteArray()
+        } ?: return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        // Bound the larger side so very wide or tall images are downsampled too.
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= ICON_DECODE_PX) sample *= 2
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?.asImageBitmap()
+    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+}
+
+internal class RepoIconLoader(
+    private val scope: CoroutineScope,
+    private val fetchIcon: suspend (String) -> ImageBitmap?,
+) {
+    private val inFlight = HashMap<String, Request>()
+
+    private inner class Request(url: String) {
+        var waiters = 0
+        val result = scope.async(start = CoroutineStart.LAZY) {
+            val bitmap = fetchIcon(url) ?: return@async null
+            synchronized(inFlight) {
+                if (inFlight[url] === this@Request) iconCache.put(url, bitmap)
+                bitmap
+            }
         }
-    }.getOrNull()?.also { iconCache.put(url, it) }
+    }
+
+    fun cached(url: String): ImageBitmap? = iconCache.get(url)
+
+    suspend fun load(url: String): ImageBitmap? {
+        val request = synchronized(inFlight) {
+            cached(url)?.let { return it }
+            val pending = inFlight[url]?.takeUnless { it.result.isCompleted } ?: Request(url).also {
+                inFlight[url] = it
+            }
+            pending.waiters++
+            pending
+        }
+        try {
+            return request.result.await()
+        } finally {
+            val cancelRequest = synchronized(inFlight) {
+                --request.waiters == 0 && inFlight.remove(url, request)
+            }
+            if (cancelRequest) request.result.cancel()
+        }
+    }
+}
+
+@Composable
+internal fun rememberRepoIconLoader(): RepoIconLoader {
+    // The screen owns shared requests, and each row keeps its request alive while awaiting it.
+    val scope = rememberCoroutineScope()
+    return remember(scope) {
+        RepoIconLoader(scope) { url -> withContext(Dispatchers.IO) { loadRegistryIcon(url) } }
+    }
 }
 
 /** Module icon from the registry (raster formats only); renders nothing until/unless it loads. */
 @Composable
-fun RepoModuleIcon(url: String?, modifier: Modifier = Modifier, size: Dp = 24.dp) {
+internal fun RepoModuleIcon(loader: RepoIconLoader, url: String?, modifier: Modifier = Modifier, size: Dp = 24.dp) {
     if (url == null) return
-    val bitmap by produceState(iconCache.get(url), url) {
-        if (value == null) value = withContext(Dispatchers.IO) { loadRegistryIcon(url) }
+    var bitmap by remember(loader, url) { mutableStateOf(loader.cached(url)) }
+    LaunchedEffect(loader, url) {
+        if (bitmap == null) bitmap = loader.load(url)
     }
     bitmap?.let {
         Image(
