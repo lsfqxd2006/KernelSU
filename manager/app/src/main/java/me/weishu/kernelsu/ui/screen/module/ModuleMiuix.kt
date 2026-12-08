@@ -104,12 +104,12 @@ import me.weishu.kernelsu.ui.theme.LocalModuleDescriptionMaxLines
 import me.weishu.kernelsu.ui.theme.isInDarkTheme
 import me.weishu.kernelsu.ui.util.LocalPageBackdrop
 import me.weishu.kernelsu.ui.util.getFileName
+import me.weishu.kernelsu.ui.util.horizontalOnly
 import me.weishu.kernelsu.ui.util.overScrollTopAppBar
 import me.weishu.kernelsu.ui.util.reboot
 import me.weishu.kernelsu.ui.util.rememberBlurBackdrop
 import me.weishu.kernelsu.ui.util.rememberTopBarOverlap
 import me.weishu.kernelsu.ui.util.shouldShowSplitPane
-import me.weishu.kernelsu.ui.util.horizontalOnly
 import me.weishu.kernelsu.ui.util.verticalOnly
 import me.weishu.kernelsu.ui.util.withContentPadding
 import top.yukonga.miuix.kmp.basic.Card
@@ -595,8 +595,7 @@ private fun ModuleShortcutDialog(
                     }
                 }
                 GlassTextField(
-                    value = shortcutState.name,
-                    onValueChange = shortcutState::updateName,
+                    state = shortcutState.nameField,
                     label = stringResource(id = R.string.module_shortcut_name_label)
                 )
                 if (shortcutState.hasExistingShortcut) {

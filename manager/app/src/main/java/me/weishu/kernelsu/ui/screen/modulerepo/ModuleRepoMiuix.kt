@@ -3,9 +3,7 @@ package me.weishu.kernelsu.ui.screen.modulerepo
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -70,6 +68,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,7 +82,9 @@ import me.weishu.kernelsu.ui.component.ScrollToTopOnChange
 import me.weishu.kernelsu.ui.component.SearchStatus
 import me.weishu.kernelsu.ui.component.dialog.ConfirmDialogHandle
 import me.weishu.kernelsu.ui.component.dialog.rememberConfirmDialog
-import me.weishu.kernelsu.ui.component.markdown.GithubMarkdown
+import me.weishu.kernelsu.ui.component.markdown.LazyDocumentColumn
+import me.weishu.kernelsu.ui.component.markdown.NativeDocumentContent
+import me.weishu.kernelsu.ui.component.markdown.rememberNativeDocument
 import me.weishu.kernelsu.ui.component.miuix.GlassMenuButton
 import me.weishu.kernelsu.ui.component.miuix.GlassSearchButton
 import me.weishu.kernelsu.ui.component.miuix.SearchPager
@@ -93,13 +94,13 @@ import me.weishu.kernelsu.ui.screen.scriptrun.lastRunText
 import me.weishu.kernelsu.ui.theme.LocalEnableBlur
 import me.weishu.kernelsu.ui.theme.LocalModuleDescriptionMaxLines
 import me.weishu.kernelsu.ui.theme.isInDarkTheme
+import me.weishu.kernelsu.ui.util.horizontalOnly
 import me.weishu.kernelsu.ui.util.isDownloadAvailable
 import me.weishu.kernelsu.ui.util.overScrollTopAppBar
 import me.weishu.kernelsu.ui.util.rememberBlurBackdrop
 import me.weishu.kernelsu.ui.util.rememberContentReady
 import me.weishu.kernelsu.ui.util.rememberTopBarOverlap
 import me.weishu.kernelsu.ui.util.shouldShowSplitPane
-import me.weishu.kernelsu.ui.util.horizontalOnly
 import me.weishu.kernelsu.ui.util.verticalOnly
 import me.weishu.kernelsu.ui.util.withContentPadding
 import top.yukonga.miuix.kmp.basic.Card
@@ -643,86 +644,35 @@ private fun ReadmePage(
     listState: LazyListState,
     listModifier: Modifier,
 ) {
-    val isReady = rememberContentReady()
     val detail = state.detail
-    LazyColumn(
+    LazyDocumentColumn(
+        content = if (state.notInIndex) null else detail?.readmeHtml,
+        baseUrl = detail?.readmeBaseUrl,
         state = listState,
         modifier = listModifier,
         contentPadding = innerPadding,
-        overscrollEffect = null,
+        notice = if (detail?.fromCache == true) {
+            { CachedDetailNoticeMiuix(Modifier.padding(horizontal = 24.dp).padding(top = 6.dp)) }
+        } else null,
     ) {
-        if (detail?.fromCache == true) {
-            item(key = "__notice_cached", contentType = "notice") {
-                CachedDetailNoticeMiuix(
-                    Modifier
-                        .padding(horizontal = 24.dp)
-                        .padding(top = 6.dp)
-                )
-            }
-        }
-        item {
-            if (!detailStatusMiuix(state, onRetry) || detail == null) return@item
-            val readmeHtml = detail.readmeHtml
-            if (readmeHtml != null) {
-                var loaded by remember(readmeHtml) { mutableStateOf(false) }
-                val alpha by animateFloatAsState(
-                    targetValue = if (loaded) 1f else 0f,
-                    animationSpec = tween(durationMillis = 300),
-                    label = "MiuixReadmeAlpha",
-                )
-                val placeholderAlpha by animateFloatAsState(
-                    targetValue = if (loaded) 0f else 1f,
-                    animationSpec = tween(durationMillis = 150),
-                    label = "MiuixReadmePlaceholderAlpha",
-                )
-                Box {
-                    if (isReady) {
-                        Box(modifier = Modifier.graphicsLayer { this.alpha = alpha }) {
-                            GithubMarkdown(
-                                content = readmeHtml,
-                                onLoadingChange = { loaded = !it },
-                                restrictedBaseUrl = detail.readmeBaseUrl,
-                            )
-                        }
-                    }
-                    if (placeholderAlpha > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillParentMaxSize()
-                                .graphicsLayer { this.alpha = placeholderAlpha },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            InfiniteProgressIndicator()
-                        }
-                    }
-                }
-                return@item
-            }
-            Box(
-                modifier = Modifier.fillParentMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                if (detail.readmeFailed) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = stringResource(R.string.module_repo_readme_failed),
-                            color = colorScheme.onSurfaceVariantSummary,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        TextButton(
-                            text = stringResource(R.string.network_retry),
-                            onClick = onRetry,
-                        )
-                    }
-                } else {
+        if (!detailStatusMiuix(state, onRetry) || detail == null) return@LazyDocumentColumn
+        Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+            when {
+                detail.readmeHtml != null -> InfiniteProgressIndicator()
+                detail.readmeFailed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = stringResource(R.string.module_repo_no_readme),
+                        text = stringResource(R.string.module_repo_readme_failed),
                         color = colorScheme.onSurfaceVariantSummary,
                     )
+                    Spacer(Modifier.height(12.dp))
+                    TextButton(text = stringResource(R.string.network_retry), onClick = onRetry)
                 }
+                else -> Text(
+                    text = stringResource(R.string.module_repo_no_readme),
+                    color = colorScheme.onSurfaceVariantSummary,
+                )
             }
         }
-        item { Spacer(Modifier.height(12.dp)) }
     }
 }
 
@@ -803,58 +753,18 @@ private fun ReleasesPage(
                                 .align(Alignment.Top)
                         )
                     }
-                    val changelog = rel.changelogHtml
+                    val changelog = rememberNativeDocument(rel.changelogHtml.takeIf { loadChangelogs })
                     if (changelog != null) {
-                        Column changelogContent@{
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
-                                thickness = 0.5.dp,
-                                color = colorScheme.outline.copy(alpha = 0.5f)
-                            )
-                            val placeholderHeight = 72.dp
-                            if (!loadChangelogs) {
-                                Spacer(Modifier.fillMaxWidth().height(placeholderHeight))
-                                return@changelogContent
-                            }
-                            val descReady = rememberContentReady()
-                            var descLoaded by remember(changelog) { mutableStateOf(false) }
-                            val descAlpha by animateFloatAsState(
-                                targetValue = if (descLoaded) 1f else 0f,
-                                animationSpec = tween(durationMillis = 300),
-                                label = "MiuixReleaseDescAlpha",
-                            )
-                            val descPlaceholderAlpha by animateFloatAsState(
-                                targetValue = if (descLoaded) 0f else 1f,
-                                animationSpec = tween(durationMillis = 150),
-                                label = "MiuixDescPlaceholderAlpha",
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .animateContentSize(animationSpec = tween(durationMillis = 300)),
-                            ) {
-                                if (descReady) {
-                                    Box(modifier = Modifier.graphicsLayer { this.alpha = descAlpha }) {
-                                        GithubMarkdown(
-                                            content = changelog,
-                                            onLoadingChange = { descLoaded = !it },
-                                            restrictedBaseUrl = detail.readmeBaseUrl,
-                                        )
-                                    }
-                                }
-                                if (descPlaceholderAlpha > 0f) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(placeholderHeight)
-                                            .graphicsLayer { this.alpha = descPlaceholderAlpha },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        InfiniteProgressIndicator()
-                                    }
-                                }
-                            }
-                        }
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp),
+                            thickness = 0.5.dp,
+                            color = colorScheme.outline.copy(alpha = 0.5f)
+                        )
+                        NativeDocumentContent(
+                            document = changelog,
+                            baseUrl = detail.readmeBaseUrl,
+                            modifier = Modifier.padding(16.dp),
+                        )
                     }
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
@@ -874,12 +784,23 @@ private fun ReleasesPage(
                         context = context,
                         setPendingDownload = setPendingDownload,
                     )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp),
+                        thickness = 0.5.dp,
+                        color = colorScheme.outline.copy(alpha = 0.5f),
+                    )
                     InfoRowMiuix(
                         stringResource(R.string.module_repo_release_page), rel.tagCommit.take(12), rel.releaseUrl,
                         actionIconTint, secondaryContainer, uriHandler,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                            .padding(bottom = if (rel.attestationUrl == null) 16.dp else 0.dp),
                     )
                     rel.attestationUrl?.let { url ->
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            thickness = 0.5.dp,
+                            color = colorScheme.outline.copy(alpha = 0.5f),
+                        )
                         InfoRowMiuix(
                             stringResource(R.string.module_repo_attestation), null, url,
                             actionIconTint, secondaryContainer, uriHandler,
@@ -1045,7 +966,7 @@ private fun InfoRowMiuix(
 }
 
 @Composable
-private fun InfoCardMiuix(title: String, rows: List<@Composable () -> Unit>) {
+private fun InfoCardMiuix(title: String, verticalPadding: Dp = 16.dp, rows: List<@Composable () -> Unit>) {
     if (rows.isEmpty()) return
     SmallTitle(text = title, modifier = Modifier.padding(top = 6.dp))
     Card(
@@ -1053,7 +974,7 @@ private fun InfoCardMiuix(title: String, rows: List<@Composable () -> Unit>) {
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .padding(bottom = 6.dp),
-        insideMargin = PaddingValues(16.dp)
+        insideMargin = PaddingValues(horizontal = 16.dp, vertical = verticalPadding)
     ) {
         Column {
             rows.forEachIndexed { index, row ->
@@ -1124,6 +1045,7 @@ private fun InfoPage(
             item {
                 InfoCardMiuix(
                     title = stringResource(R.string.module_author),
+                    verticalPadding = 8.dp,
                     rows = authors.map { author ->
                         { InfoRowMiuix(author.name, null, author.link, actionIconTint, secondaryContainer, uriHandler) }
                     }
@@ -1243,7 +1165,7 @@ fun ModuleRepoDetailScreenMiuix(
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
     var loadChangelogs by remember(pagerState) { mutableStateOf(pagerState.settledPage == 1) }
     LaunchedEffect(pagerState) {
-        snapshotFlow { pagerState.settledPage }.first { it == 1 }
+        snapshotFlow { pagerState.targetPage }.first { it == 1 }
         loadChangelogs = true
     }
     val listStates = List(tabs.size) { rememberLazyListState() }
