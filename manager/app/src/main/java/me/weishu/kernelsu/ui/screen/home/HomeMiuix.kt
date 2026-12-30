@@ -78,10 +78,10 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.BookCourseSchedule
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
 import top.yukonga.miuix.kmp.icon.symbol.Filter
-import top.yukonga.miuix.kmp.icon.symbol.FingerprintFacePassword
+import top.yukonga.miuix.kmp.icon.symbol.Fingerprint
 import top.yukonga.miuix.kmp.icon.symbol.PhoneBackupRestore
 import top.yukonga.miuix.kmp.icon.symbol.Processor
-import top.yukonga.miuix.kmp.icon.symbol.Security2
+import top.yukonga.miuix.kmp.icon.symbol.SecurityCheck
 import top.yukonga.miuix.kmp.icon.symbol.Tags
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
@@ -562,7 +562,7 @@ private fun InfoCard(
                     content = systemInfo.deviceModel,
                 )
                 InfoText(
-                    icon = MiuixIcons.Symbol.FingerprintFacePassword.toImageVector(weight = SymbolWeights.Regular),
+                    icon = MiuixIcons.Symbol.Fingerprint.toImageVector(weight = SymbolWeights.Regular),
                     title = stringResource(R.string.home_fingerprint),
                     content = systemInfo.fingerprint,
                     bottomPadding = 0.dp,
@@ -572,7 +572,7 @@ private fun InfoCard(
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 InfoText(
-                    icon = MiuixIcons.Symbol.Security2.toImageVector(weight = SymbolWeights.Medium),
+                    icon = MiuixIcons.Symbol.SecurityCheck.toImageVector(weight = SymbolWeights.Medium),
                     title = stringResource(R.string.home_selinux_status),
                     content = selinuxDisplay,
                 )
